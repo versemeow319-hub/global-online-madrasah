@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function admin() { return signedIn() && request.auth.token.admin == true; }
+    function profile(uid) { return get(/databases/$(database)/documents/users/$(uid)).data; }
+    function active() { return signedIn() && profile(request.auth.uid).status == "active"; }
+    function isTeacher() { return active() && profile(request.auth.uid).role == "teacher"; }
+    function isStudent() { return active() && profile(request.auth.uid).role == "student"; }
+    function assignedStudent(uid) {
+      return isTeacher() && profile(uid).role == "student" &&
+        profile(uid).teacherId == request.auth.uid;
+    }
+    function course(courseId) {
+      return get(/databases/$(database)/documents/courses/$(courseId)).data;
+    }
+    function canAccessCourse(courseId) {
+      return admin() ||
+        (isTeacher() && course(courseId).teacherId == request.auth.uid) ||
+        (isStudent() && request.auth.uid in course(courseId).studentIds);
+    }
+
+    match /users/{uid} {
+      allow get: if admin() || (signedIn() && request.auth.uid == uid) ||
+        (isTeacher() && resource.data.teacherId == request.auth.uid);
+      allow list: if admin() || isTeacher();
+      allow create, update, delete: if admin();
+    }
+    match /courses/{id} {
+      allow get, list: if admin() ||
+        (isTeacher() && resource.data.teacherId == request.auth.uid) ||
+        (isStudent() && request.auth.uid in resource.data.studentIds);
+      allow create, update, delete: if admin();
+    }
+    match /lessons/{id} {
+      allow get, list: if active() && canAccessCourse(resource.data.courseId);
+      allow create, update, delete: if admin();
+    }
+    match /liveClasses/{id} {
+      allow get, list: if active();
+      allow create, update, delete: if admin();
+    }
+    match /progress/{id} {
+      allow get, list: if admin() ||
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isTeacher() && assignedStudent(resource.data.studentId) &&
+          resource.data.teacherId == request.auth.uid);
+      allow create, update: if admin() ||
+        (isTeacher() && assignedStudent(request.resource.data.studentId) &&
+          request.resource.data.teacherId == request.auth.uid &&
+          request.resource.data.status == "completed");
+      allow delete: if admin();
+    }
+    match /attendance/{id} {
+      allow get, list: if admin() ||
+        (isStudent() && resource.data.studentId == request.auth.uid) ||
+        (isTeacher() && assignedStudent(resource.data.studentId) &&
+          resource.data.teacherId == request.auth.uid);
+      allow create, update: if admin() ||
+        (isTeacher() && assignedStudent(request.resource.data.studentId) &&
+          request.resource.data.teacherId == request.auth.uid);
+      allow delete: if admin();
+    }
+    match /announcements/{id} {
+      allow get, list: if active();
+      allow create, update, delete: if admin();
+    }
+    match /messages/{id} {
+      allow create: if active() && request.resource.data.from == request.auth.uid &&
+        request.resource.data.to is string;
+      allow get, list: if active() &&
+        (resource.data.from == request.auth.uid ||
+         resource.data.to == request.auth.uid || admin());
+      allow update, delete: if admin();
+    }
+  }
+}

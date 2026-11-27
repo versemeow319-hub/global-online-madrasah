@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#123b32">
+<title>Global Online Madrasa</title>
+<style>
+:root{--green:#123b32;--green2:#1e6654;--gold:#d9b66f;--bg:#f3f7f5;--ink:#20312c;--muted:#718078;--line:#dce7e1;--white:#fff;--red:#b83232}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:Arial,"Noto Sans Bengali",sans-serif}
+header{background:var(--green);color:white;padding:16px 18px;display:flex;justify-content:space-between;align-items:center;gap:10px;position:sticky;top:0;z-index:3}
+header h1{font-size:18px;margin:0}header small{color:#d7e6df}
+button,input,select,textarea{font:inherit}button{border:0;border-radius:9px;padding:10px 14px;background:var(--green2);color:white;cursor:pointer}button.secondary{background:#e8efeb;color:var(--green)}button.danger{background:var(--red)}button:disabled{opacity:.55}
+main{max-width:1100px;margin:22px auto;padding:0 14px}.panel,.card{background:white;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px;box-shadow:0 3px 14px #163c2b0b}
+.login{max-width:430px;margin:7vh auto}.login h2{color:var(--green);margin-top:0}
+label{display:block;font-size:14px;font-weight:600;margin:10px 0 5px}input,select,textarea{width:100%;padding:11px;border:1px solid #cbd9d1;border-radius:8px;background:white;color:var(--ink)}textarea{min-height:80px;resize:vertical}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}.stat{font-size:26px;font-weight:700;color:var(--green)}.muted{color:var(--muted);font-size:13px}.row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+nav{display:flex;gap:7px;overflow:auto;padding:8px 0 14px}nav button{white-space:nowrap;background:#e4ece7;color:var(--green)}nav button.active{background:var(--green);color:white}
+.item{padding:13px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}.hidden{display:none!important}.error{color:var(--red);margin-top:10px}.success{color:var(--green);margin-top:10px}.tag{font-size:12px;background:#edf4ef;padding:4px 8px;border-radius:20px;color:var(--green)}
+footer{text-align:center;color:var(--muted);font-size:12px;padding:25px}
+@media(max-width:560px){header h1{font-size:16px}main{margin:12px auto}.panel,.card{padding:13px}}
+</style>
+</head>
+<body>
+<header><div><h1>Global Online Madrasa</h1><small>অনলাইন মাদরাসা ব্যবস্থাপনা</small></div><button id="logoutBtn" class="secondary hidden">লগআউট</button></header>
+<main>
+<section id="loginView" class="panel login">
+<h2>অ্যাকাউন্টে প্রবেশ</h2>
+<p class="muted">Admin, Teacher অথবা Student অ্যাকাউন্ট দিয়ে লগইন করুন।</p>
+<label>ইমেইল</label><input id="email" type="email" autocomplete="username" placeholder="name@example.com">
+<label>পাসওয়ার্ড</label><input id="password" type="password" autocomplete="current-password" placeholder="পাসওয়ার্ড">
+<div class="actions"><button id="loginBtn">লগইন</button></div><p id="loginMsg" class="error"></p>
+</section>
+<section id="appView" class="hidden">
+<div class="panel"><div class="row"><div><strong id="welcome"></strong><div id="roleText" class="muted"></div></div><span class="tag" id="statusTag">Active</span></div></div>
+<nav id="tabs"></nav>
+<div id="content"></div>
+</section>
+</main>
+<footer>Global Online Madrasa · Secure learning workspace</footer>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-functions-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyDamigZoE2GtzfekHyyJMOVkXSHb_hhLic",
+  authDomain: "global-online-madrasa-668d4.firebaseapp.com",
+  projectId: "global-online-madrasa-668d4",
+  storageBucket: "global-online-madrasa-668d4.firebasestorage.app",
+  messagingSenderId: "257136146829",
+  appId: "1:257136146829:web:ce0628c30a6469311665c4"
+};
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth(), db=firebase.firestore(), functions=firebase.app().functions("us-central1");
+const $=id=>document.getElementById(id);
+let currentUser=null, profile=null, activeTab="", unsubscribers=[];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function safeUrl(value){try{const u=new URL(String(value||""));return ["https:","http:"].includes(u.protocol)?u.href:""}catch(_){return ""}}
+const msg=(id,text,cls="error")=>{const e=$(id);if(e){e.className=cls;e.textContent=text}};
+function clearSubs(){unsubscribers.forEach(u=>u());unsubscribers=[]}
+function listen(col,cb,queryFn=null){let q=db.collection(col);if(queryFn)q=queryFn(q);const u=q.onSnapshot(s=>cb(s.docs.map(d=>({id:d.id,...d.data()}))),e=>console.error(e));unsubscribers.push(u)}
+function setView(logged){$("loginView").classList.toggle("hidden",logged);$("appView").classList.toggle("hidden",!logged);$("logoutBtn").classList.toggle("hidden",!logged)}
+$("loginBtn").onclick=async()=>{msg("loginMsg","");$("loginBtn").disabled=true;try{await auth.signInWithEmailAndPassword($("email").value.trim(),$("password").value)}catch(e){msg("loginMsg",friendly(e))}finally{$("loginBtn").disabled=false}};
+$("logoutBtn").onclick=()=>auth.signOut();
+function friendly(e){const m=e?.message||"সমস্যা হয়েছে";return m.replace("Firebase: ","").replace(/\(auth\/[^)]+\)/g,"").trim()}
+auth.onAuthStateChanged(async user=>{
+ clearSubs();currentUser=user;
+ if(!user){profile=null;setView(false);return}
+ try{
+  const snap=await db.collection("users").doc(user.uid).get();
+  if(!snap.exists)throw new Error("আপনার প্রোফাইল পাওয়া যায়নি। Admin-কে যোগাযোগ করুন।");
+  profile=snap.data();
+  if(profile.status!=="active")throw new Error("এই অ্যাকাউন্টটি সক্রিয় নয়।");
+  if(!["admin","teacher","student"].includes(profile.role))throw new Error("অ্যাকাউন্টের role সঠিক নয়।");
+  setView(true);$("welcome").textContent=profile.name||user.email;$("roleText").textContent={admin:"Main Admin",teacher:"Teacher",student:"Student"}[profile.role];$("statusTag").textContent="সক্রিয়";
+  buildTabs();
+ }catch(e){await auth.signOut();$("loginView").classList.remove("hidden");msg("loginMsg",friendly(e))}
+});
+function buildTabs(){
+ const map={admin:[["overview","ড্যাশবোর্ড"],["people","Teacher ও Student"],["courses","কোর্স"],["lessons","লেসন"],["live","লাইভ ক্লাস"],["progress","শিক্ষার্থীর অগ্রগতি"],["attendance","হাজিরা"],["announcements","নোটিশ"],["chat","বার্তা"]],
+ teacher:[["overview","ড্যাশবোর্ড"],["myStudents","আমার শিক্ষার্থী"],["lessons","লেসন"],["live","লাইভ ক্লাস"],["progress","অগ্রগতি"],["attendance","হাজিরা"],["chat","বার্তা"],["profile","প্রোফাইল"]],
+ student:[["overview","ড্যাশবোর্ড"],["courses","আমার কোর্স"],["lessons","আমার লেসন"],["live","লাইভ ক্লাস"],["progress","আমার অগ্রগতি"],["announcements","নোটিশ"],["chat","বার্তা"],["profile","প্রোফাইল"]]};
+ const tabs=map[profile.role];$("tabs").innerHTML=tabs.map(([id,t])=>`<button data-tab="${id}">${t}</button>`).join("");
+ $("tabs").querySelectorAll("button").forEach(b=>b.onclick=()=>openTab(b.dataset.tab));openTab(tabs[0][0]);
+}
+function openTab(tab){activeTab=tab;$("tabs").querySelectorAll("button").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));clearSubs();const c=$("content");c.innerHTML="";({overview,people,courses,lessons,live,progress,attendance,announcements,chat,myStudents,profile:profilePage}[tab]||overview)(c)}
+function card(title,body){return `<section class="panel"><h3>${title}</h3>${body}</section>`}
+function formField(label,id,type="text",placeholder=""){return `<label>${label}</label><input id="${id}" type="${type}" placeholder="${placeholder}">`}
+function btn(text,fn,cls=""){const b=document.createElement("button");b.textContent=text;if(cls)b.className=cls;b.onclick=fn;return b}
+function addForm(c,title,fields,submitText,handler){
+ const box=document.createElement("section");box.className="panel";box.innerHTML=`<h3>${title}</h3><div class="grid">${fields.map(f=>`<div>${formField(f.label,f.id,f.type||"text",f.placeholder||"")}</div>`).join("")}</div><div class="actions"><button>${submitText}</button></div><p class="muted"></p>`;
+ box.querySelector("button").onclick=async()=>{const data={};fields.forEach(f=>data[f.key]=box.querySelector("#"+f.id).value.trim());const p=box.querySelector("p");try{await handler(data);p.textContent="সংরক্ষণ হয়েছে";p.className="success";box.querySelectorAll("input").forEach(i=>i.value="")}catch(e){p.textContent=friendly(e);p.className="error"}};
+ c.appendChild(box);
+}
+function renderList(c,title,items,render){const box=document.createElement("section");box.className="panel";box.innerHTML=`<h3>${title}</h3><div>${items.length?items.map(render).join(""):"এখনো কোনো তথ্য যোগ করা হয়নি।"}</div>`;c.appendChild(box)}
+async function getDocs(col,where=[]){let q=db.collection(col);where.forEach(([f,op,v])=>q=q.where(f,op,v));const s=await q.get();return s.docs.map(d=>({id:d.id,...d.data()}))}
+async function overview(c){
+ const isAdmin=profile.role==="admin";let collections=isAdmin?["users","courses","lessons","liveClasses"]:profile.role==="teacher"?["courses","lessons","liveClasses"]:["courses","lessons","liveClasses"];
+ let data=await Promise.all(collections.map(x=>getDocs(x)));let labels=isAdmin?["মোট অ্যাকাউন্ট","কোর্স","লেসন","লাইভ ক্লাস"]:["কোর্স","লেসন","লাইভ ক্লাস"];
+ c.innerHTML=card("স্বাগতম",`<p>Global Online Madrasa-তে আপনার শেখানো ও পরিচালনার কাজ এক জায়গায় সাজানো আছে।</p><div class="grid">${data.map((d,i)=>`<div class="card"><div class="muted">${labels[i]}</div><div class="stat">${d.length}</div></div>`).join("")}</div>`);
+}
+async function people(c){
+ addForm(c,"নতুন Teacher / Student অ্যাকাউন্ট",[
+ {label:"পূর্ণ নাম",id:"pname",key:"name"},{label:"ইমেইল",id:"pemail",key:"email",type:"email"},{label:"অস্থায়ী পাসওয়ার্ড (কমপক্ষে ৬ অক্ষর)",id:"ppass",key:"password",type:"password"},{label:"Role লিখুন: teacher অথবা student",id:"prole",key:"role"},{label:"Teacher UID (Student হলে; ঐচ্ছিক)",id:"ptid",key:"teacherId"}
+ ],"অ্যাকাউন্ট তৈরি করুন",async d=>{d.role=d.role.toLowerCase();if(!["teacher","student"].includes(d.role))throw new Error("Role teacher অথবা student হতে হবে");await functions.httpsCallable("adminCreateAccount")(d)});
+ const users=await getDocs("users");renderList(c,"অ্যাকাউন্ট তালিকা",users,u=>`<div class="item"><b>${esc(u.name||"নাম নেই")}</b> · ${esc(u.role)}<div class="muted">${esc(u.email||"")} · ${esc(u.status||"")}</div></div>`);
+}
+async function courses(c){
+ if(profile.role==="admin")addForm(c,"নতুন কোর্স",[{label:"কোর্সের নাম",id:"cname",key:"name"},{label:"বর্ণনা",id:"cdesc",key:"description"},{label:"Assigned Teacher UID",id:"ct",key:"teacherId"},{label:"Student UID-গুলো (কমা দিয়ে আলাদা করুন)",id:"csids",key:"studentIdsText"}],"কোর্স যোগ করুন",async d=>{d.studentIds=(d.studentIdsText||"").split(",").map(x=>x.trim()).filter(Boolean);delete d.studentIdsText;await db.collection("courses").add({...d,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:currentUser.uid})});
+ let arr=profile.role==="student"?await getDocs("courses",[["studentIds","array-contains",currentUser.uid]]):profile.role==="teacher"?await getDocs("courses",[["teacherId","==",currentUser.uid]]):await getDocs("courses");
+ renderList(c,"কোর্সসমূহ",arr,x=>`<div class="item"><b>${esc(x.name)}</b><p class="muted">${esc(x.description||"")}</p>${profile.role==="admin"?`<button class="danger" data-del="${x.id}">মুছুন</button>`:""}</div>`);
+ c.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{if(confirm("কোর্সটি মুছবেন?")){await db.collection("courses").doc(b.dataset.del).delete();openTab("courses")}});
+}
+async function lessons(c){
+ if(profile.role==="admin")addForm(c,"নতুন লেসন",[{label:"লেসনের শিরোনাম",id:"lname",key:"title"},{label:"কোর্স ID",id:"lcid",key:"courseId"},{label:"বিষয়বস্তু / নির্দেশনা",id:"lbody",key:"content"},{label:"ছবি বা PDF URL (ঐচ্ছিক)",id:"lmedia",key:"mediaUrl"},{label:"অডিও URL (ঐচ্ছিক)",id:"laudio",key:"audioUrl"}],"লেসন যোগ করুন",async d=>db.collection("lessons").add({...d,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:currentUser.uid}));
+ let courseRows=profile.role==="admin"?[]:profile.role==="teacher"?await getDocs("courses",[["teacherId","==",currentUser.uid]]):await getDocs("courses",[["studentIds","array-contains",currentUser.uid]]);
+ let courseIds=courseRows.map(x=>x.id);
+ let arr=profile.role==="admin"?await getDocs("lessons"):courseIds.length?await getDocs("lessons",[["courseId","in",courseIds.slice(0,10)]]):[];
+ renderList(c,"লেসন তালিকা",arr,x=>`<div class="item"><b>${esc(x.title)}</b><p>${esc(x.content||"")}</p>${safeUrl(x.mediaUrl)?`<p><a target="_blank" rel="noopener" href="${esc(safeUrl(x.mediaUrl))}">লেসনের ফাইল খুলুন</a></p>`:""}${safeUrl(x.audioUrl)?`<audio controls preload="none" src="${esc(safeUrl(x.audioUrl))}"></audio>`:""}<div class="actions">${profile.role==="teacher"?`<button data-mark="${x.id}">শিক্ষার্থীর জন্য সম্পন্ন করুন</button>`:""}</div></div>`);
+ c.querySelectorAll("[data-mark]").forEach(b=>b.onclick=async()=>{const sid=prompt("Assigned Student UID লিখুন");if(!sid)return;const s=await db.collection("users").doc(sid).get();if(!s.exists||s.data().teacherId!==currentUser.uid||s.data().role!=="student"){alert("এই শিক্ষার্থী আপনার assigned student নন।");return;}await db.collection("progress").doc(sid+"_"+b.dataset.mark).set({studentId:sid,lessonId:b.dataset.mark,teacherId:currentUser.uid,status:"completed",updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});b.textContent="✓ সম্পন্ন"});
+}
+async function live(c){
+ if(profile.role==="admin")addForm(c,"লাইভ ক্লাস যোগ করুন",[{label:"ক্লাসের নাম",id:"vname",key:"title"},{label:"তারিখ ও সময়",id:"vdate",key:"dateTime"},{label:"Zoom / Meeting URL",id:"vurl",key:"url"},{label:"Course ID (ঐচ্ছিক)",id:"vcourse",key:"courseId"}],"লাইভ ক্লাস যোগ করুন",async d=>db.collection("liveClasses").add({...d,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:currentUser.uid}));
+ const arr=await getDocs("liveClasses");renderList(c,"লাইভ ক্লাস",arr,x=>`<div class="item"><b>${esc(x.title)}</b><p class="muted">${esc(x.dateTime||"সময় নির্ধারিত নয়")}</p>${safeUrl(x.url)?`<a target="_blank" rel="noopener" href="${esc(safeUrl(x.url))}">ক্লাসে যোগ দিন</a>`:"Meeting link নেই"}</div>`);
+}
+async function progress(c){
+ const arr=profile.role==="student"?await getDocs("progress",[["studentId","==",currentUser.uid]]):profile.role==="teacher"?await getDocs("progress"):await getDocs("progress");
+ renderList(c,"অগ্রগতির তালিকা",arr,x=>`<div class="item">শিক্ষার্থী: ${esc(x.studentId)} · লেসন: ${esc(x.lessonId)} <span class="tag">${esc(x.status)}</span></div>`);
+}
+async function attendance(c){
+ if(profile.role!=="student")addForm(c,"হাজিরা নথিভুক্ত করুন",[{label:"Student UID",id:"astudent",key:"studentId"},{label:"ক্লাস / কোর্স",id:"aclass",key:"className"},{label:"তারিখ (YYYY-MM-DD)",id:"adate",key:"date"}],"হাজিরা সংরক্ষণ",async d=>db.collection("attendance").add({...d,markedBy:currentUser.uid,createdAt:firebase.firestore.FieldValue.serverTimestamp()}));
+ const arr=profile.role==="student"?await getDocs("attendance",[["studentId","==",currentUser.uid]]):await getDocs("attendance");
+ renderList(c,"হাজিরা",arr,x=>`<div class="item">${esc(x.studentId)} · ${esc(x.className)} · ${esc(x.date)}</div>`);
+}
+async function announcements(c){
+ if(profile.role==="admin")addForm(c,"নতুন নোটিশ",[{label:"শিরোনাম",id:"aname",key:"title"},{label:"বিস্তারিত",id:"abody",key:"body"}],"নোটিশ প্রকাশ",async d=>db.collection("announcements").add({...d,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:currentUser.uid}));
+ const arr=await getDocs("announcements");renderList(c,"নোটিশ",arr,x=>`<div class="item"><b>${esc(x.title)}</b><p>${esc(x.body)}</p></div>`);
+}
+async function chat(c){
+ addForm(c,"বার্তা পাঠান",[{label:"প্রাপক UID",id:"toid",key:"to"},{label:"বার্তা",id:"message",key:"text"}],"পাঠান",async d=>db.collection("messages").add({...d,from:currentUser.uid,createdAt:firebase.firestore.FieldValue.serverTimestamp()}));
+ const arr=await getDocs("messages",[["from","==",currentUser.uid]]);
+ renderList(c,"আপনার পাঠানো বার্তা",arr,x=>`<div class="item">To: ${esc(x.to)}<p>${esc(x.text)}</p></div>`);
+}
+async function myStudents(c){const arr=await getDocs("users",[["teacherId","==",currentUser.uid]]);renderList(c,"আমার শিক্ষার্থী",arr,x=>`<div class="item"><b>${esc(x.name)}</b><div class="muted">${esc(x.email)}</div></div>`)}
+function profilePage(c){c.innerHTML=card("আমার প্রোফাইল",`<p><b>নাম:</b> ${esc(profile.name||"")}</p><p><b>ইমেইল:</b> ${esc(currentUser.email)}</p><p><b>Role:</b> ${esc(profile.role)}</p>`)}
+</script>
+</body>
+</html>
